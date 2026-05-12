@@ -1,4 +1,4 @@
-import { App, Editor, Notice, Plugin, PluginSettingTab, Setting } from "obsidian";
+import { App, Editor, EditorPosition, Modal, Notice, Plugin, PluginSettingTab, Setting } from "obsidian";
 
 interface PolishSettings {
   apiKey: string;
@@ -26,6 +26,12 @@ type GeminiResponse = {
   };
 };
 
+type SelectionContext = {
+  text: string;
+  from: EditorPosition;
+  to: EditorPosition;
+};
+
 export default class PolishPlugin extends Plugin {
   settings: PolishSettings;
 
@@ -37,6 +43,14 @@ export default class PolishPlugin extends Plugin {
       name: "Format selected text with Gemini",
       editorCallback: async (editor) => {
         await this.formatSelection(editor);
+      },
+    });
+
+    this.addCommand({
+      id: "format-selection-with-custom-gemini-prompt",
+      name: "Format selected text with custom Gemini prompt",
+      editorCallback: (editor) => {
+        this.openCustomPrompt(editor);
       },
     });
 
@@ -52,25 +66,13 @@ export default class PolishPlugin extends Plugin {
   }
 
   private async formatSelection(editor: Editor) {
-    const selectedText = editor.getSelection();
-
-    if (!selectedText.trim()) {
-      new Notice("Select text before running Polish.");
-      return;
-    }
-
-    if (!this.settings.apiKey.trim()) {
-      new Notice("Add a Gemini API key in Polish settings.");
-      return;
-    }
-
-    const from = editor.getCursor("from");
-    const to = editor.getCursor("to");
+    const selection = this.getSelectionContext(editor);
+    if (!selection) return;
 
     try {
       new Notice("Polishing selection...");
-      const formattedText = await this.formatWithGemini(selectedText);
-      editor.replaceRange(formattedText, from, to);
+      const formattedText = await this.formatWithGemini(selection.text, this.settings.prompt);
+      editor.replaceRange(formattedText, selection.from, selection.to);
       new Notice("Selection polished.");
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unknown Gemini error";
@@ -78,7 +80,50 @@ export default class PolishPlugin extends Plugin {
     }
   }
 
-  private async formatWithGemini(text: string): Promise<string> {
+  private openCustomPrompt(editor: Editor) {
+    const selection = this.getSelectionContext(editor);
+    if (!selection) return;
+
+    new CustomPromptModal(this.app, async (prompt) => {
+      const customPrompt = this.buildCustomPrompt(prompt);
+
+      try {
+        new Notice("Polishing selection...");
+        const formattedText = await this.formatWithGemini(selection.text, customPrompt);
+        editor.replaceRange(formattedText, selection.from, selection.to);
+        new Notice("Selection polished.");
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Unknown Gemini error";
+        new Notice(`Polish failed: ${message}`);
+      }
+    }).open();
+  }
+
+  private getSelectionContext(editor: Editor): SelectionContext | null {
+    const text = editor.getSelection();
+
+    if (!text.trim()) {
+      new Notice("Select text before running Polish.");
+      return null;
+    }
+
+    if (!this.settings.apiKey.trim()) {
+      new Notice("Add a Gemini API key in Polish settings.");
+      return null;
+    }
+
+    return {
+      text,
+      from: editor.getCursor("from"),
+      to: editor.getCursor("to"),
+    };
+  }
+
+  private buildCustomPrompt(prompt: string): string {
+    return `${prompt.trim()}\n\nApply the instruction only to the selected text. Preserve the original meaning, language, markdown structure, links, code blocks, and frontmatter unless the instruction explicitly says otherwise. Return only the final replacement content with no preface, explanation, markdown fence, quotation, or extra additions.`;
+  }
+
+  private async formatWithGemini(text: string, prompt: string): Promise<string> {
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
       this.settings.model.trim(),
     )}:generateContent?key=${encodeURIComponent(this.settings.apiKey.trim())}`;
@@ -94,7 +139,7 @@ export default class PolishPlugin extends Plugin {
             role: "user",
             parts: [
               {
-                text: `${this.settings.prompt.trim()}\n\nSelected text:\n${text}`,
+                text: `${prompt.trim()}\n\nSelected text:\n${text}`,
               },
             ],
           },
@@ -123,6 +168,64 @@ export default class PolishPlugin extends Plugin {
   private stripMarkdownFence(text: string): string {
     const fenceMatch = text.match(/^```(?:\w+)?\s*\n([\s\S]*?)\n```$/);
     return fenceMatch?.[1] ?? text;
+  }
+}
+
+class CustomPromptModal extends Modal {
+  private prompt = "";
+  private onSubmit: (prompt: string) => void;
+
+  constructor(app: App, onSubmit: (prompt: string) => void) {
+    super(app);
+    this.onSubmit = onSubmit;
+  }
+
+  onOpen() {
+    const { contentEl } = this;
+    contentEl.empty();
+
+    contentEl.createEl("h2", { text: "Custom polish prompt" });
+
+    new Setting(contentEl)
+      .setName("Instruction")
+      .setDesc("Describe how Gemini should transform the selected text.")
+      .addTextArea((text) => {
+        text
+          .setPlaceholder("Example: Make this more concise while keeping the same tone.")
+          .setValue(this.prompt)
+          .onChange((value) => {
+            this.prompt = value;
+          });
+        text.inputEl.rows = 6;
+        text.inputEl.cols = 40;
+      });
+
+    new Setting(contentEl)
+      .addButton((button) =>
+        button.setButtonText("Cancel").onClick(() => {
+          this.close();
+        }),
+      )
+      .addButton((button) =>
+        button
+          .setButtonText("Polish")
+          .setCta()
+          .onClick(() => {
+            const prompt = this.prompt.trim();
+
+            if (!prompt) {
+              new Notice("Enter a prompt before running Polish.");
+              return;
+            }
+
+            this.close();
+            this.onSubmit(prompt);
+          }),
+      );
+  }
+
+  onClose() {
+    this.contentEl.empty();
   }
 }
 

@@ -8,10 +8,11 @@ Polish is an Obsidian plugin that sends the current editor selection to a config
 2. Open `Settings -> Community plugins -> Polish`.
 3. Add your Google AI Studio Gemini API key.
 4. Optionally change the model or formatting prompt.
-5. Assign a hotkey to `Polish: Format selected text with Gemini`.
-6. Select text in the editor, including via Obsidian Vim visual mode, then run the hotkey.
+5. Assign a hotkey to `Polish: Format selected text with Gemini` for the saved default prompt.
+6. Optionally assign another hotkey to `Polish: Format selected text with custom Gemini prompt` for one-off instructions.
+7. Select text in the editor, including via Obsidian Vim visual mode, then run either hotkey.
 
-The default prompt asks Gemini to preserve meaning, language, Markdown structure, links, code blocks, and frontmatter while returning only replacement-ready formatted content.
+The default and custom prompt flows both ask Gemini to return only replacement-ready formatted content.
 
 ## Build
 
